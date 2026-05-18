@@ -1,6 +1,6 @@
 from typing import List, Optional
 from sqlalchemy.orm import Session
-from app.models.models import Case, CaseProgress, User
+from app.models.models import Case, CaseProgress, User, CourtReminder
 from app.schemas.schemas import CaseCreate, CaseUpdate
 from app.services.deadline_calculator import DeadlineCalculator
 from app.services.reminder_service import ReminderService
@@ -142,6 +142,17 @@ class CaseService:
             
             ReminderService.create_reminders_for_case(db, case, handler_id)
             
+            CaseService._sync_court_reminders_from_case(db, case)
+            
+            AuditService.log_case_create(
+                db=db,
+                user_id=handler_id,
+                case_id=case.id,
+                case_number=case.case_number,
+                case_name=case.case_name,
+                description=f"创建案件: {case.case_name}",
+            )
+            
             logger.info(f"新案件创建成功: ID={case.id}, 案号={case.case_number}")
             
             return case, True
@@ -160,6 +171,17 @@ class CaseService:
                         setattr(existing_case, key, value)
                 db.commit()
                 db.refresh(existing_case)
+                AuditService.log(
+                    db=db,
+                    user_id=handler_id,
+                    action="UPDATE",
+                    entity_type="case",
+                    entity_id=existing_case.id,
+                    case_id=existing_case.id,
+                    case_number=existing_case.case_number,
+                    case_name=existing_case.case_name,
+                    description=f"更新已有案件: {existing_case.case_name}",
+                )
                 return existing_case, True
             raise
     
@@ -223,6 +245,9 @@ class CaseService:
         except Exception as e:
             logger.warning(f"提醒更新失败: {e}")
 
+        # 同步开庭日期到开庭提醒表
+        CaseService._sync_court_reminders_from_update(db, case, update_data, old_values)
+
         return case
     
     @staticmethod
@@ -233,6 +258,7 @@ class CaseService:
         risk_level: Optional[str] = None,
         stage: Optional[str] = None,
         keyword: Optional[str] = None,
+        handler: Optional[str] = None,
         skip: int = 0,
         limit: int = 100
     ):
@@ -249,10 +275,16 @@ class CaseService:
             query = query.filter(Case.risk_level == risk_level)
         if stage:
             query = query.filter(Case.stage == stage)
+        if handler:
+            query = query.filter(Case.handlers.contains(handler))
         if keyword:
+            keyword_clean = keyword.strip().replace(' ', '').replace('[', '[').replace(']', ']')
             query = query.filter(
                 (Case.case_name.contains(keyword)) |
-                (Case.case_number.contains(keyword))
+                (Case.case_number.contains(keyword)) |
+                (Case.case_number.contains(keyword.replace('[', '【').replace(']', '】'))) |
+                (Case.case_number.contains(keyword.replace(' ', ''))) |
+                (Case.case_name.contains(keyword.replace(' ', '')))
             )
         
         total = query.count()
@@ -274,6 +306,73 @@ class CaseService:
             return None
         
         return case
+    
+    @staticmethod
+    def _sync_court_reminders_from_case(db: Session, case: Case):
+        """从案件的开庭日期同步到开庭提醒表"""
+        # 获取案件的所有开庭日期
+        court_dates = []
+        if case.first_instance_date:
+            court_dates.append(('first_instance_date', case.first_instance_date, '一审'))
+        if case.second_instance_date:
+            court_dates.append(('second_instance_date', case.second_instance_date, '二审'))
+        if case.retrial_date:
+            court_dates.append(('retrial_date', case.retrial_date, '再审'))
+        
+        # 按日期排序，取最新的一个
+        if court_dates:
+            court_dates.sort(key=lambda x: x[1])  # 按日期排序
+            latest_date_info = court_dates[-1]  # 取最新的日期
+            field_name, court_date, hearing_status = latest_date_info
+            
+            # 查找是否已存在该案件的提醒
+            existing = db.query(CourtReminder).filter(
+                CourtReminder.case_id == case.id,
+                CourtReminder.is_active == True
+            ).first()
+            
+            if existing:
+                # 更新已有提醒
+                existing.court_date = court_date
+                existing.hearing_status = hearing_status
+                existing.court_name = case.court_name
+                existing.subject_amount = case.subject_amount or 0
+                existing.plaintiff = case.plaintiff
+                existing.defendant = case.defendant
+                existing.case_name = case.case_name
+            else:
+                # 创建新提醒
+                new_reminder = CourtReminder(
+                    court_date=court_date,
+                    court_name=case.court_name,
+                    handler_id=case.handler_id,
+                    subject_amount=case.subject_amount or 0,
+                    case_name=case.case_name,
+                    plaintiff=case.plaintiff,
+                    defendant=case.defendant,
+                    case_id=case.id,
+                    hearing_status=hearing_status
+                )
+                db.add(new_reminder)
+        else:
+            # 如果案件没有开庭日期，删除对应的提醒
+            existing = db.query(CourtReminder).filter(
+                CourtReminder.case_id == case.id,
+                CourtReminder.is_active == True
+            ).first()
+            if existing:
+                existing.is_active = False
+    
+    @staticmethod
+    def _sync_court_reminders_from_update(db: Session, case: Case, update_data: dict, old_values: dict):
+        """从案件的开庭日期更新同步到开庭提醒表"""
+        # 检查是否修改了开庭日期字段
+        court_fields = ['first_instance_date', 'second_instance_date', 'retrial_date']
+        has_court_date_change = any(field in update_data for field in court_fields)
+        
+        if has_court_date_change:
+            # 重新同步整个案件的开庭提醒
+            CaseService._sync_court_reminders_from_case(db, case)
     
     @staticmethod
     def add_progress(

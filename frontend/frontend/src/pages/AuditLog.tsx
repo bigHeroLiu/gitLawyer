@@ -1,25 +1,22 @@
-import React from 'react';
-import { Card, Table, Tag, Select, Input, Space, Button, DatePicker } from 'antd';
-import { SearchOutlined, FilterOutlined } from '@ant-design/icons';
+import { useState } from 'react';
+import { Card, Table, Tag, Select, Input, Space } from 'antd';
 import { useQuery } from 'react-query';
-import { auditApi, AuditLog } from '@/api';
+import { auditApi } from '@/api';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 
-const { RangePicker } = DatePicker;
-
 const AuditLogPage: React.FC = () => {
   const navigate = useNavigate();
-  const [filters, setFilters] = React.useState({
+  const [filters, setFilters] = useState({
     action: undefined as string | undefined,
     keyword: '',
   });
-  const [pagination, setPagination] = React.useState({
+  const [pagination, setPagination] = useState({
     current: 1,
     pageSize: 20,
   });
 
-  const { data, isLoading, refetch } = useQuery(
+  const { data, isLoading } = useQuery(
     ['audit_logs', filters, pagination],
     () => auditApi.getAuditLogs({
       skip: (pagination.current - 1) * pagination.pageSize,
@@ -68,7 +65,7 @@ const AuditLogPage: React.FC = () => {
       dataIndex: 'case_number',
       key: 'case_number',
       width: 200,
-      render: (text: string, record: AuditLog) => text || '-',
+      render: (text: string) => text || '-',
     },
     {
       title: '案件名称',

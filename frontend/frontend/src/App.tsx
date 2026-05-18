@@ -1,4 +1,3 @@
-import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { ConfigProvider } from 'antd';
 import { QueryClient, QueryClientProvider } from 'react-query';
@@ -13,6 +12,8 @@ import Settings from '@/pages/Settings';
 import Users from '@/pages/Users';
 import Login from '@/pages/Login';
 import AuditLog from '@/pages/AuditLog';
+import CourtReminders from '@/pages/CourtReminders';
+import Handlers from '@/pages/Handlers';
 import './App.css';
 
 const queryClient = new QueryClient({
@@ -41,6 +42,8 @@ function App() {
               <Route path="users" element={<Users />} />
               <Route path="settings" element={<Settings />} />
               <Route path="audit-log" element={<AuditLog />} />
+            <Route path="court-reminders" element={<CourtReminders />} />
+            <Route path="handlers" element={<Handlers />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

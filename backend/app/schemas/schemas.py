@@ -67,9 +67,11 @@ class CaseBase(BaseModel):
     lawyer_name: Optional[str] = None
     lawyer_firm: Optional[str] = None
     lawyer_fee: Optional[float] = 0
+    property_preservation: Optional[str] = None
     summary: Optional[str] = None
     current_status: Optional[str] = None
     next_action: Optional[str] = None
+    handlers: Optional[str] = None
     is_manual_major: Optional[bool] = False
 
     @field_validator('filing_date', mode='before')
@@ -113,9 +115,11 @@ class CaseUpdate(BaseModel):
     lawyer_name: Optional[str] = None
     lawyer_firm: Optional[str] = None
     lawyer_fee: Optional[float] = None
+    property_preservation: Optional[str] = None
     summary: Optional[str] = None
     current_status: Optional[str] = None
     next_action: Optional[str] = None
+    handlers: Optional[str] = None
     is_manual_major: Optional[bool] = None
 
 
@@ -244,6 +248,28 @@ class ExpenseResponse(ExpenseBase):
     id: int
     user_id: int
     created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class HandlerBase(BaseModel):
+    name: str
+
+
+class HandlerCreate(HandlerBase):
+    pass
+
+
+class HandlerUpdate(BaseModel):
+    name: Optional[str] = None
+
+
+class HandlerResponse(HandlerBase):
+    id: int
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
 
     class Config:
         from_attributes = True

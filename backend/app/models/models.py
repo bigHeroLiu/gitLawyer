@@ -70,6 +70,7 @@ class Case(Base):
     
     handler_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     handler = relationship("User", back_populates="cases")
+    handlers = Column(String(200))
     
     subject_amount = Column(Numeric(15, 2), default=0)
     claim_amount = Column(Numeric(15, 2), default=0)
@@ -97,6 +98,8 @@ class Case(Base):
     lawyer_name = Column(String(100))
     lawyer_firm = Column(String(200))
     lawyer_fee = Column(Numeric(15, 2), default=0)
+    
+    property_preservation = Column(Text)
     
     summary = Column(Text)
     current_status = Column(Text)
@@ -188,6 +191,7 @@ class Document(Base):
     
     document_name = Column(String(200), nullable=False)
     document_type = Column(String(50), nullable=False)
+    document_category = Column(String(50), default="其他")
     file_path = Column(String(500), nullable=False)
     file_size = Column(Integer)
     file_extension = Column(String(20))
@@ -225,6 +229,36 @@ class Expense(Base):
     is_over_budget = Column(Boolean, default=False)
 
     created_by = Column(Integer, ForeignKey("users.id"))
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class Handler(Base):
+    __tablename__ = "handlers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(200), unique=True, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class CourtReminder(Base):
+    __tablename__ = "court_reminders"
+
+    id = Column(Integer, primary_key=True, index=True)
+    court_date = Column(Date, nullable=False)
+    court_name = Column(String(200))
+    handler_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    handler = relationship("User")
+    court_time = Column(String(20))
+    subject_amount = Column(Numeric(15, 2), default=0)
+    case_name = Column(String(300))
+    plaintiff = Column(String(200))
+    defendant = Column(String(200))
+    case_id = Column(Integer)
+    hearing_status = Column(String(20))
+    is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

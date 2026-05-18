@@ -1,23 +1,23 @@
 import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Card, Descriptions, Tag, Button, Space, Tabs, Table, Upload, message, Modal, Empty, Progress } from 'antd';
-import { EditOutlined, ArrowLeftOutlined, UploadOutlined, DeleteOutlined, FileTextOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useQuery, useMutation, useQueryClient } from 'react-query';
+import { Card, Descriptions, Tag, Button, Space, Tabs, Table, Upload, message, Modal, Empty, Select } from 'antd';
+import { EditOutlined, ArrowLeftOutlined, UploadOutlined, DeleteOutlined, FileTextOutlined, DownloadOutlined, EyeOutlined } from '@ant-design/icons';
+import { useQuery, useMutation } from 'react-query';
 import { caseApi, documentApi } from '@/api';
-import type { CaseProgress, CaseDocument } from '@/types';
+import type { CaseDocument } from '@/types';
 import dayjs from 'dayjs';
-import * as diff from 'diff';
 
 const CaseDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const [uploading, setUploading] = useState(false);
-  const [parseLoading, setParseLoading] = useState<number | null>(null);
-  const [batchParseLoading, setBatchParseLoading] = useState(false);
+  const [uploadCategory, setUploadCategory] = useState('法院文书');
   const [previewVisible, setPreviewVisible] = useState(false);
-  const [previewContent, setPreviewContent] = useState<string>('');
-  const [previewTitle, setPreviewTitle] = useState<string>('');
+  const [previewTitle, setPreviewTitle] = useState('');
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [previewType, setPreviewType] = useState<'pdf' | 'image' | 'text' | 'unsupported'>('pdf');
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewDocId, setPreviewDocId] = useState<number | null>(null);
 
   const caseId = Number(id);
 
@@ -26,41 +26,20 @@ const CaseDetail: React.FC = () => {
     () => caseApi.getCase(caseId)
   );
 
-  const { data: progressData } = useQuery(
-    ['caseProgress', id],
-    () => caseApi.getProgress(caseId)
-  );
-
   const { data: documentsData, refetch: refetchDocuments } = useQuery(
     ['caseDocuments', id],
     () => documentApi.getCaseDocuments(caseId)
   );
 
   const uploadMutation = useMutation(
-    (file: File) => documentApi.upload(caseId, file),
+    (file: File) => documentApi.upload(caseId, file, undefined, uploadCategory),
     {
       onSuccess: () => {
         message.success('文件上传成功');
-      },
-      onError: () => {
-        message.error('上传失败');
-      },
-    }
-  );
-
-  const parseMutation = useMutation(
-    (docId: number) => documentApi.parseDocument(docId),
-    {
-      onSuccess: (data) => {
-        if (data.status === 'completed') {
-          message.success('AI解析成功');
-        } else {
-          message.warning(data.message || '解析失败');
-        }
         refetchDocuments();
       },
       onError: () => {
-        message.error('解析请求失败');
+        message.error('上传失败');
       },
     }
   );
@@ -78,16 +57,6 @@ const CaseDetail: React.FC = () => {
     }
   );
 
-  const handleUpload = async (file: File) => {
-    setUploading(true);
-    try {
-      await uploadMutation.mutateAsync(file);
-    } finally {
-      setUploading(false);
-    }
-    return false;
-  };
-
   const handleMultipleUpload = async (file: File) => {
     setUploading(true);
     try {
@@ -101,77 +70,44 @@ const CaseDetail: React.FC = () => {
     return false;
   };
 
-  const handleParse = (docId: number) => {
-    setParseLoading(docId);
-    parseMutation.mutate(docId);
+  const getPreviewType = (doc: CaseDocument): 'pdf' | 'image' | 'text' | 'unsupported' => {
+    const ext = (doc.file_extension || '').toLowerCase();
+    if (['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'].includes(ext)) return 'image';
+    if (ext === '.pdf') return 'pdf';
+    if (['.txt'].includes(ext)) return 'text';
+    return 'unsupported';
   };
 
-  const handleBatchParse = async () => {
-    const pendingDocs = documentsData?.filter(d => d.ai_parse_status === 'pending' || d.ai_parse_status === 'failed') || [];
-    if (pendingDocs.length === 0) {
-      message.info('没有待解析的文档');
-      return;
-    }
-
-    setBatchParseLoading(true);
-    let successCount = 0;
-    let failCount = 0;
-
-    for (const doc of pendingDocs) {
-      try {
-        await parseMutation.mutateAsync(doc.id);
-        successCount++;
-      } catch {
-        failCount++;
-      }
-    }
-
-    setBatchParseLoading(false);
-    refetchDocuments();
-
-    if (failCount === 0) {
-      message.success(`成功解析 ${successCount} 个文档`);
-    } else {
-      message.warning(`成功 ${successCount} 个，失败 ${failCount} 个`);
-    }
+  const handlePreview = async (doc: CaseDocument) => {
+    setPreviewTitle(doc.document_name);
+    setPreviewDocId(doc.id);
+    setPreviewLoading(true);
+    setPreviewVisible(true);
+    const type = getPreviewType(doc);
+    setPreviewType(type);
+    const url = documentApi.getDownloadUrl(doc.id);
+    setPreviewUrl(url);
+    setPreviewLoading(false);
   };
 
-  const handlePreview = (doc: CaseDocument) => {
-    if (doc.ai_parse_result) {
-      try {
-        const result = JSON.parse(doc.ai_parse_result);
-        setPreviewContent(JSON.stringify(result, null, 2));
-      } catch {
-        setPreviewContent(doc.ai_parse_result);
-      }
-      setPreviewTitle(doc.document_name);
-      setPreviewVisible(true);
+  const handleDownload = async (doc: CaseDocument) => {
+    try {
+      const blob = await documentApi.downloadDocument(doc.id);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = doc.document_name;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (error) {
+      message.error('下载失败');
     }
   };
 
   const getRiskColor = (level: string) => {
     return level === '重大' ? 'red' : level === '普通' ? 'blue' : 'green';
-  };
-
-  const renderDiff = (previous: string | undefined, current: string) => {
-    if (!previous) return current;
-    
-    const changes = diff.diffWords(previous, current);
-    return (
-      <div>
-        {changes.map((part: any, index: number) => (
-          <span
-            key={index}
-            style={{
-              backgroundColor: part.added ? '#e6f7ff' : part.removed ? '#fff1f0' : 'transparent',
-              textDecoration: part.removed ? 'line-through' : 'none',
-            }}
-          >
-            {part.value}
-          </span>
-        ))}
-      </div>
-    );
   };
 
   const formatFileSize = (bytes?: number) => {
@@ -180,23 +116,6 @@ const CaseDetail: React.FC = () => {
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   };
-
-  const getParseStatusTag = (doc: CaseDocument) => {
-    switch (doc.ai_parse_status) {
-      case 'pending':
-        return <Tag>待解析</Tag>;
-      case 'processing':
-        return <Tag color="processing">解析中</Tag>;
-      case 'completed':
-        return <Tag color="success">已解析</Tag>;
-      case 'failed':
-        return <Tag color="error">解析失败</Tag>;
-      default:
-        return <Tag>{doc.ai_parse_status}</Tag>;
-    }
-  };
-
-  const pendingCount = documentsData?.filter(d => d.ai_parse_status === 'pending' || d.ai_parse_status === 'failed').length || 0;
 
   const documentColumns = [
     {
@@ -225,12 +144,6 @@ const CaseDetail: React.FC = () => {
       render: (size: number) => formatFileSize(size),
     },
     {
-      title: '解析状态',
-      key: 'parse_status',
-      width: 100,
-      render: (_: any, record: CaseDocument) => getParseStatusTag(record),
-    },
-    {
       title: '上传时间',
       dataIndex: 'created_at',
       key: 'created_at',
@@ -243,17 +156,22 @@ const CaseDetail: React.FC = () => {
       width: 180,
       render: (_: any, record: CaseDocument) => (
         <Space>
-          {record.ai_parse_status !== 'processing' && (
-            <Button 
-              type="link" 
-              size="small" 
-              icon={<PlayCircleOutlined />}
-              onClick={() => handleParse(record.id)}
-              loading={parseLoading === record.id}
-            >
-              解析
-            </Button>
-          )}
+          <Button 
+            type="link" 
+            size="small" 
+            icon={<EyeOutlined />}
+            onClick={() => handlePreview(record)}
+          >
+            预览
+          </Button>
+          <Button 
+            type="link" 
+            size="small" 
+            icon={<DownloadOutlined />}
+            onClick={() => handleDownload(record)}
+          >
+            下载
+          </Button>
           <Button 
             type="link" 
             size="small" 
@@ -269,37 +187,6 @@ const CaseDetail: React.FC = () => {
           </Button>
         </Space>
       ),
-    },
-  ];
-
-  const progressColumns = [
-    {
-      title: '日期',
-      dataIndex: 'progress_date',
-      key: 'progress_date',
-      width: 120,
-      render: (date: string) => dayjs(date).format('YYYY-MM-DD'),
-    },
-    {
-      title: '阶段',
-      dataIndex: 'stage',
-      key: 'stage',
-      width: 100,
-      render: (stage: string) => stage ? <Tag color="purple">{stage}</Tag> : '-',
-    },
-    {
-      title: '进展内容',
-      dataIndex: 'content',
-      key: 'content',
-      render: (content: string, record: CaseProgress) => 
-        renderDiff(record.previous_content, content),
-    },
-    {
-      title: '创建时间',
-      dataIndex: 'created_at',
-      key: 'created_at',
-      width: 180,
-      render: (date: string) => dayjs(date).format('YYYY-MM-DD HH:mm:ss'),
     },
   ];
 
@@ -373,10 +260,14 @@ const CaseDetail: React.FC = () => {
                   <Descriptions.Item label="结案日期">
                     {caseData?.closed_date ? dayjs(caseData.closed_date).format('YYYY-MM-DD') : '-'}
                   </Descriptions.Item>
-                  <Descriptions.Item label="律师">{caseData?.lawyer_name || '-'}</Descriptions.Item>
-                  <Descriptions.Item label="律所">{caseData?.lawyer_firm || '-'}</Descriptions.Item>
                   <Descriptions.Item label="律师费">
                     {caseData?.lawyer_fee ? `¥${caseData.lawyer_fee.toLocaleString()}` : '-'}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="承办人" span={2}>
+                    {caseData?.handlers ? JSON.parse(caseData.handlers).join('、') : '-'}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="财产保全" span={2}>
+                    {caseData?.property_preservation || '-'}
                   </Descriptions.Item>
                   <Descriptions.Item label="案件摘要" span={2}>
                     {caseData?.summary || '-'}
@@ -391,88 +282,23 @@ const CaseDetail: React.FC = () => {
               ),
             },
             {
-              key: 'deadlines',
-              label: '期限管理',
-              children: (
-                <Descriptions bordered column={2}>
-                  <Descriptions.Item label="举证期限">
-                    {caseData?.evidence_deadline ? (
-                      <Space>
-                        {dayjs(caseData.evidence_deadline).format('YYYY-MM-DD')}
-                        <Tag color={
-                          dayjs(caseData.evidence_deadline).diff(dayjs(), 'day') <= 0 ? 'red' :
-                          dayjs(caseData.evidence_deadline).diff(dayjs(), 'day') <= 3 ? 'orange' :
-                          dayjs(caseData.evidence_deadline).diff(dayjs(), 'day') <= 7 ? 'yellow' : 'green'
-                        }>
-                          {dayjs(caseData.evidence_deadline).diff(dayjs(), 'day') <= 0 
-                            ? `已逾期${Math.abs(dayjs(caseData.evidence_deadline).diff(dayjs(), 'day'))}天`
-                            : `剩余${dayjs(caseData.evidence_deadline).diff(dayjs(), 'day')}天`
-                          }
-                        </Tag>
-                      </Space>
-                    ) : '-'}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="上诉期限">
-                    {caseData?.appeal_deadline ? (
-                      <Space>
-                        {dayjs(caseData.appeal_deadline).format('YYYY-MM-DD')}
-                        <Tag color={
-                          dayjs(caseData.appeal_deadline).diff(dayjs(), 'day') <= 0 ? 'red' :
-                          dayjs(caseData.appeal_deadline).diff(dayjs(), 'day') <= 3 ? 'orange' :
-                          dayjs(caseData.appeal_deadline).diff(dayjs(), 'day') <= 7 ? 'yellow' : 'green'
-                        }>
-                          {dayjs(caseData.appeal_deadline).diff(dayjs(), 'day') <= 0 
-                            ? `已逾期${Math.abs(dayjs(caseData.appeal_deadline).diff(dayjs(), 'day'))}天`
-                            : `剩余${dayjs(caseData.appeal_deadline).diff(dayjs(), 'day')}天`
-                          }
-                        </Tag>
-                      </Space>
-                    ) : '-'}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="再审申请期限">
-                    {caseData?.retrial_deadline ? (
-                      <Space>
-                        {dayjs(caseData.retrial_deadline).format('YYYY-MM-DD')}
-                        <Tag color={
-                          dayjs(caseData.retrial_deadline).diff(dayjs(), 'day') <= 0 ? 'red' :
-                          dayjs(caseData.retrial_deadline).diff(dayjs(), 'day') <= 3 ? 'orange' :
-                          dayjs(caseData.retrial_deadline).diff(dayjs(), 'day') <= 7 ? 'yellow' : 'green'
-                        }>
-                          {dayjs(caseData.retrial_deadline).diff(dayjs(), 'day') <= 0 
-                            ? `已逾期${Math.abs(dayjs(caseData.retrial_deadline).diff(dayjs(), 'day'))}天`
-                            : `剩余${dayjs(caseData.retrial_deadline).diff(dayjs(), 'day')}天`
-                          }
-                        </Tag>
-                      </Space>
-                    ) : '-'}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="申请执行期限">
-                    {caseData?.execution_deadline ? (
-                      <Space>
-                        {dayjs(caseData.execution_deadline).format('YYYY-MM-DD')}
-                        <Tag color={
-                          dayjs(caseData.execution_deadline).diff(dayjs(), 'day') <= 0 ? 'red' :
-                          dayjs(caseData.execution_deadline).diff(dayjs(), 'day') <= 3 ? 'orange' :
-                          dayjs(caseData.execution_deadline).diff(dayjs(), 'day') <= 7 ? 'yellow' : 'green'
-                        }>
-                          {dayjs(caseData.execution_deadline).diff(dayjs(), 'day') <= 0 
-                            ? `已逾期${Math.abs(dayjs(caseData.execution_deadline).diff(dayjs(), 'day'))}天`
-                            : `剩余${dayjs(caseData.execution_deadline).diff(dayjs(), 'day')}天`
-                          }
-                        </Tag>
-                      </Space>
-                    ) : '-'}
-                  </Descriptions.Item>
-                </Descriptions>
-              ),
-            },
-            {
               key: 'documents',
               label: `附件管理 (${documentsData?.length || 0})`,
               children: (
                 <div>
                   <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <Space>
+                      <Select
+                        value={uploadCategory}
+                        onChange={setUploadCategory}
+                        style={{ width: 140 }}
+                        options={[
+                          { value: '法院文书', label: '法院文书' },
+                          { value: '我方材料', label: '我方材料' },
+                          { value: '对方材料', label: '对方材料' },
+                          { value: '第三方材料', label: '第三方材料' },
+                        ]}
+                      />
                       <Upload
                         multiple
                         beforeUpload={handleMultipleUpload}
@@ -480,42 +306,33 @@ const CaseDetail: React.FC = () => {
                         accept=".pdf,.doc,.docx,.txt,.xls,.xlsx,.jpg,.jpeg,.png"
                       >
                         <Button type="primary" icon={<UploadOutlined />} loading={uploading}>
-                          批量上传附件
+                          上传附件
                         </Button>
                       </Upload>
-                      <Button 
-                        icon={<ReloadOutlined />} 
-                        onClick={handleBatchParse}
-                        loading={batchParseLoading}
-                        disabled={pendingCount === 0}
-                      >
-                        批量AI解析 ({pendingCount})
-                      </Button>
                     </Space>
                     <span style={{ color: '#888' }}>
                       支持 PDF、Word、Excel、TXT、图片等格式
                     </span>
                   </div>
-                  <Table
-                    columns={documentColumns}
-                    dataSource={documentsData}
-                    rowKey="id"
-                    pagination={{ pageSize: 10 }}
-                    locale={{ emptyText: <Empty description="暂无附件，请上传" /> }}
-                  />
+                  {(['法院文书', '我方材料', '对方材料', '第三方材料'] as const).map((category) => {
+                    const docs = documentsData?.filter((d: CaseDocument) => d.document_category === category) || [];
+                    return (
+                      <div key={category} style={{ marginBottom: 24 }}>
+                        <div style={{ fontWeight: 'bold', fontSize: 16, marginBottom: 8, borderLeft: '4px solid #1890ff', paddingLeft: 8 }}>
+                          {category} ({docs.length})
+                        </div>
+                        <Table
+                          columns={documentColumns}
+                          dataSource={docs}
+                          rowKey="id"
+                          pagination={{ pageSize: 5 }}
+                          locale={{ emptyText: <Empty description={`暂无${category}`} /> }}
+                          size="small"
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
-              ),
-            },
-            {
-              key: 'progress',
-              label: '案件进展',
-              children: (
-                <Table
-                  columns={progressColumns}
-                  dataSource={progressData}
-                  rowKey="id"
-                  pagination={false}
-                />
               ),
             },
           ]}
@@ -523,27 +340,44 @@ const CaseDetail: React.FC = () => {
       </Card>
 
       <Modal
-        title={`AI解析结果 - ${previewTitle}`}
+        title={`预览 - ${previewTitle}`}
         open={previewVisible}
         onCancel={() => setPreviewVisible(false)}
-        footer={[
-          <Button key="close" onClick={() => setPreviewVisible(false)}>
-            关闭
-          </Button>,
-        ]}
-        width={800}
+        footer={null}
+        width={900}
+        style={{ top: 20 }}
+        styles={{ body: { padding: 0, height: '75vh', overflow: 'hidden' } }}
       >
-        <pre style={{ 
-          background: '#f5f5f5', 
-          padding: 16, 
-          borderRadius: 4,
-          maxHeight: 500,
-          overflow: 'auto',
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word'
-        }}>
-          {previewContent}
-        </pre>
+        <div style={{ height: '75vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          {previewLoading ? (
+            <div>加载中...</div>
+          ) : previewType === 'pdf' ? (
+            <iframe
+              src={previewUrl}
+              style={{ width: '100%', height: '100%', border: 'none' }}
+              title={previewTitle}
+            />
+          ) : previewType === 'image' ? (
+            <img
+              src={previewUrl}
+              alt={previewTitle}
+              style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+            />
+          ) : previewType === 'text' ? (
+            <iframe
+              src={previewUrl}
+              style={{ width: '100%', height: '100%', border: 'none', background: '#fff' }}
+              title={previewTitle}
+            />
+          ) : (
+            <div style={{ textAlign: 'center', padding: 40 }}>
+              <p style={{ marginBottom: 16, color: '#999' }}>该文件类型不支持在线预览</p>
+              <Button type="primary" icon={<DownloadOutlined />} onClick={() => previewDocId && handleDownload(documentsData?.find(d => d.id === previewDocId)!)}>
+                下载后查看
+              </Button>
+            </div>
+          )}
+        </div>
       </Modal>
     </div>
   );

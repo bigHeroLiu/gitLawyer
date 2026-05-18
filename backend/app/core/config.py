@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     
     WECHAT_WEBHOOK_URL: Optional[str] = None
     ENTERPRISE_WECHAT_WEBHOOK_URL: Optional[str] = None
+    ENTERPRISE_WECHAT_WEBHOOK_URL_2: Optional[str] = None
     
     UPLOAD_DIR: str = "./uploads"
     

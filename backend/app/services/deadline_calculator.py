@@ -47,14 +47,14 @@ class DeadlineCalculator:
         
         filing_date = DeadlineCalculator.parse_date(case.filing_date)
         if filing_date and not case.evidence_deadline:
-            is_civil = case.case_type not in ["诉讼-劳动", "仲裁"]
+            is_civil = case.case_type not in ["诉讼-劳动"]
             deadlines['evidence_deadline'] = DeadlineCalculator.calculate_evidence_deadline(
                 filing_date, is_civil
             )
         
         first_instance_date = DeadlineCalculator.parse_date(case.first_instance_date)
         if first_instance_date and not case.appeal_deadline:
-            is_civil = case.case_type not in ["诉讼-劳动", "仲裁"]
+            is_civil = case.case_type not in ["诉讼-劳动"]
             deadlines['appeal_deadline'] = DeadlineCalculator.calculate_appeal_deadline(
                 first_instance_date, is_civil
             )

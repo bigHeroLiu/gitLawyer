@@ -8,6 +8,8 @@ import {
   SettingOutlined,
   UserOutlined,
   HistoryOutlined,
+  CalendarOutlined,
+  TeamOutlined,
 } from '@ant-design/icons';
 import { useQuery } from 'react-query';
 import { reminderApi, authApi } from '@/api';
@@ -44,6 +46,16 @@ const MainLayout: React.FC = () => {
       icon: <FileTextOutlined />,
       label: '案件管理',
     },
+    {
+      key: '/court-reminders',
+      icon: <CalendarOutlined />,
+      label: '开庭提醒',
+    },
+    ...(currentUser?.role === '部门负责人' ? [{
+      key: '/handlers',
+      icon: <TeamOutlined />,
+      label: '承办人管理',
+    }] : []),
     {
       key: '/reminders',
       icon: <BellOutlined />,

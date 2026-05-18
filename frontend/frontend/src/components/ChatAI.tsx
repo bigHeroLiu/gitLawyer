@@ -1,7 +1,6 @@
-import React, { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Button, Drawer, Input, Avatar, Spin, Badge } from 'antd';
 import { MessageOutlined, CloseOutlined, SendOutlined, UserOutlined, LoadingOutlined } from '@ant-design/icons';
-import api from '@/api';
 
 const LawyerHatIcon: React.FC<{ style?: React.CSSProperties }> = (props) => (
   <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" style={props.style}>

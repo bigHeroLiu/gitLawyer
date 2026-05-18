@@ -17,7 +17,7 @@ import { statisticsApi, reminderApi } from '@/api';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
 
-const { Title, Text, Paragraph } = Typography;
+const { Title, Text } = Typography;
 
 const Dashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -25,8 +25,6 @@ const Dashboard: React.FC = () => {
   
   const { data: stats } = useQuery('statistics', () => statisticsApi.getStatistics());
   const { data: reminders } = useQuery('reminders', () => reminderApi.getReminders());
-
-  const hasRealData = stats && stats.total_cases > 0;
 
   const displayStats = stats || {
     total_cases: 0,
@@ -40,47 +38,19 @@ const Dashboard: React.FC = () => {
     recent_cases: [],
   };
 
-  const typeColumns = [
-    {
-      title: '案件类型',
-      dataIndex: 'type',
-      key: 'type',
-      render: (text: string) => <Tag color="blue">{text}</Tag>,
-    },
-    {
-      title: '数量',
-      dataIndex: 'count',
-      key: 'count',
-      width: 80,
-      render: (count: number) => <Badge count={count} showZero color="#1890ff" />,
-    },
-  ];
+  const typeData = displayStats.cases_by_type ? Object.entries(displayStats.cases_by_type)
+    .filter(([type, count]) => type && type !== 'null' && type !== 'undefined' && count > 0)
+    .map(([type, count]) => ({
+      type,
+      number: count,
+    })) : [];
 
-  const typeData = displayStats.cases_by_type ? Object.entries(displayStats.cases_by_type).map(([type, count]) => ({
-    type,
-    count,
-  })) : [];
-
-  const stageColumns = [
-    {
-      title: '案件阶段',
-      dataIndex: 'stage',
-      key: 'stage',
-      render: (text: string) => <Tag color="purple">{text}</Tag>,
-    },
-    {
-      title: '数量',
-      dataIndex: 'count',
-      key: 'count',
-      width: 80,
-      render: (count: number) => <Badge count={count} showZero color="#722ed1" />,
-    },
-  ];
-
-  const stageData = displayStats.cases_by_stage ? Object.entries(displayStats.cases_by_stage).map(([stage, count]) => ({
-    stage,
-    count,
-  })) : [];
+  const stageData = displayStats.cases_by_stage ? Object.entries(displayStats.cases_by_stage)
+    .filter(([stage, count]) => stage && stage !== 'null' && stage !== 'undefined' && count > 0)
+    .map(([stage, count]) => ({
+      stage,
+      number: count,
+    })) : [];
 
   const recentColumns = [
     {
@@ -153,8 +123,8 @@ const Dashboard: React.FC = () => {
     if (!reminders || reminders.length === 0) return pendingTasks;
     
     return reminders
-      .filter(r => r.is_active)
-      .map(reminder => {
+      .filter((r: any) => r.is_active)
+      .map((reminder: any) => {
         const daysRemaining = getDaysRemaining(reminder.deadline);
         return {
           id: reminder.id,
@@ -166,12 +136,12 @@ const Dashboard: React.FC = () => {
           daysRemaining,
         };
       })
-      .sort((a, b) => a.daysRemaining - b.daysRemaining);
+      .sort((a: any, b: any) => a.daysRemaining - b.daysRemaining);
   };
 
   const displayTasks = transformRemindersToTasks();
-  const urgentCount = displayTasks.filter(t => t.daysRemaining <= 3).length;
-  const warningCount = displayTasks.filter(t => t.daysRemaining > 3 && t.daysRemaining <= 7).length;
+  const urgentCount = displayTasks.filter((t: any) => t.daysRemaining <= 3).length;
+  const warningCount = displayTasks.filter((t: any) => t.daysRemaining > 3 && t.daysRemaining <= 7).length;
 
   const displayRecent = displayStats.recent_cases || [];
 
@@ -272,14 +242,14 @@ const Dashboard: React.FC = () => {
           >
             <Pie
               data={typeData}
-              angleField="count"
+              angleField="number"
               colorField="type"
               radius={0.8}
               innerRadius={0.6}
-              label={{
-                type: 'inner',
-                content: (data: any) => `${(data.percentage * 100).toFixed(0)}%`,
-                style: { fill: '#fff', fontSize: 11 }
+              label={false}
+              tooltip={{
+                title: '案件类型',
+                formatter: (data: any) => `${data.type}: 数量：${data.number} 件`,
               }}
               legend={{ position: 'bottom', itemMarginBottom: 8 }}
               color={['#1890ff', '#52c41a', '#faad14', '#f5222d', '#722ed1']}
@@ -297,14 +267,14 @@ const Dashboard: React.FC = () => {
           >
             <Pie
               data={stageData}
-              angleField="count"
+              angleField="number"
               colorField="stage"
               radius={0.8}
               innerRadius={0.6}
-              label={{
-                type: 'inner',
-                content: (data: any) => `${(data.percentage * 100).toFixed(0)}%`,
-                style: { fill: '#fff', fontSize: 11 }
+              label={false}
+              tooltip={{
+                title: '案件阶段',
+                formatter: (data: any) => `${data.stage}: 数量：${data.number} 件`,
               }}
               legend={{ position: 'bottom', itemMarginBottom: 8 }}
               color={['#52c41a', '#1890ff', '#faad14', '#f5222d', '#722ed1']}
@@ -353,8 +323,8 @@ const Dashboard: React.FC = () => {
         <List
           itemLayout="horizontal"
           dataSource={
-            modalType === 'urgent' ? displayTasks.filter(t => t.daysRemaining <= 3) :
-            modalType === 'warning' ? displayTasks.filter(t => t.daysRemaining > 3 && t.daysRemaining <= 7) :
+            modalType === 'urgent' ? displayTasks.filter((t: any) => t.daysRemaining <= 3) :
+            modalType === 'warning' ? displayTasks.filter((t: any) => t.daysRemaining > 3 && t.daysRemaining <= 7) :
             displayTasks
           }
           renderItem={(item: any) => {

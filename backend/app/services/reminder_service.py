@@ -137,26 +137,53 @@ class ReminderService:
     
     @staticmethod
     def send_enterprise_wechat(content: str):
-        if not settings.ENTERPRISE_WECHAT_WEBHOOK_URL:
+        """发送企业微信消息到所有配置的 Webhook"""
+        from app.core.config import settings
+        import json as json_module
+        
+        webhooks = []
+        if settings.ENTERPRISE_WECHAT_WEBHOOK_URL:
+            webhooks.append(settings.ENTERPRISE_WECHAT_WEBHOOK_URL)
+        if settings.ENTERPRISE_WECHAT_WEBHOOK_URL_2:
+            webhooks.append(settings.ENTERPRISE_WECHAT_WEBHOOK_URL_2)
+        
+        if not webhooks:
             return False
         
-        try:
-            data = {
-                "msgtype": "text",
-                "text": {
-                    "content": content
+        all_success = True
+        for webhook_url in webhooks:
+            try:
+                # Try markdown first
+                data = {
+                    "msgtype": "markdown",
+                    "markdown": {
+                        "content": content
+                    }
                 }
-            }
-            
-            with httpx.Client() as client:
-                response = client.post(
-                    settings.ENTERPRISE_WECHAT_WEBHOOK_URL,
-                    json=data
-                )
-                return response.status_code == 200
-        except Exception as e:
-            print(f"发送企业微信消息失败: {e}")
-            return False
+                
+                with httpx.Client() as client:
+                    response = client.post(webhook_url, json=data)
+                    result = json_module.loads(response.text)
+                    
+                    if result.get("errcode") == 93017:
+                        # Fallback to text if markdown not supported
+                        data = {
+                            "msgtype": "text",
+                            "text": {
+                                "content": content
+                            }
+                        }
+                        response = client.post(webhook_url, json=data)
+                        result = json_module.loads(response.text)
+                    
+                    if result.get("errcode") != 0:
+                        all_success = False
+                        print(f"发送到 {webhook_url} 失败: {response.text}")
+            except Exception as e:
+                all_success = False
+                print(f"发送企业微信消息失败: {e}")
+        
+        return all_success
     
     @staticmethod
     def send_wechat(content: str):

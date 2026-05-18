@@ -1,8 +1,8 @@
 import axios from 'axios';
-import type { User, Case, CaseProgress, Reminder, Notification, CaseDocument } from '@/types';
+import type { User, Case, CaseProgress, Notification, CaseDocument, CourtReminder } from '@/types';
 
 const getApiBaseUrl = () => {
-  if (typeof window !== 'undefined' && window.location.hostname !== 'localhost') {
+  if (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
     return `${window.location.protocol}//${window.location.hostname}:8000/api/v1`;
   }
   return '/api/v1';
@@ -27,8 +27,12 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
-      localStorage.removeItem('token');
-      window.location.href = '/login';
+      // 不处理登录接口的 401 错误，让登录页面自己处理
+      const isLoginRequest = error.config?.url?.includes('/auth/login');
+      if (!isLoginRequest) {
+        localStorage.removeItem('token');
+        window.location.href = '/login';
+      }
     }
     return Promise.reject(error);
   }
@@ -90,6 +94,7 @@ export const caseApi = {
     risk_level?: string;
     stage?: string;
     keyword?: string;
+    handler?: string;
     skip?: number;
     limit?: number;
   }): Promise<{ cases: Case[]; total: number }> => {
@@ -152,12 +157,15 @@ export const caseApi = {
 };
 
 export const documentApi = {
-  upload: async (caseId: number, file: File, description?: string): Promise<CaseDocument> => {
+  upload: async (caseId: number, file: File, description?: string, document_category?: string): Promise<CaseDocument> => {
     const formData = new FormData();
     formData.append('case_id', String(caseId));
     formData.append('file', file);
     if (description) {
       formData.append('description', description);
+    }
+    if (document_category) {
+      formData.append('document_category', document_category);
     }
     const response = await api.post('/documents/upload', formData, {
       headers: {
@@ -192,6 +200,10 @@ export const documentApi = {
     });
     return response.data;
   },
+
+  getDownloadUrl: (documentId: number): string => {
+    return `${getApiBaseUrl()}/documents/${documentId}/download`;
+  },
 };
 
 export const reminderApi = {
@@ -213,6 +225,15 @@ export const reminderApi = {
     await api.put(`/reminders/reminders/${id}/complete`);
   },
 };
+
+export interface EmailConfig {
+  smtp_host: string;
+  smtp_port: number;
+  smtp_user: string;
+  smtp_password: string;
+  emails_from_email: string;
+  emails_from_name: string;
+}
 
 export interface Statistics {
   total_cases: number;
@@ -330,6 +351,34 @@ export const auditApi = {
   },
 };
 
+export const courtReminderApi = {
+  getCourtReminders: async (params?: {
+    keyword?: string;
+    court_date_from?: string;
+    court_date_to?: string;
+    handler_id?: number;
+    skip?: number;
+    limit?: number;
+  }): Promise<CourtReminder[]> => {
+    const response = await api.get('/court-reminders/', { params });
+    return response.data;
+  },
+
+  createCourtReminder: async (data: Partial<CourtReminder>): Promise<CourtReminder> => {
+    const response = await api.post('/court-reminders/', data);
+    return response.data;
+  },
+
+  updateCourtReminder: async (id: number, data: Partial<CourtReminder>): Promise<CourtReminder> => {
+    const response = await api.put(`/court-reminders/${id}`, data);
+    return response.data;
+  },
+
+  deleteCourtReminder: async (id: number): Promise<void> => {
+    await api.delete(`/court-reminders/${id}`);
+  },
+};
+
 export const settingsApi = {
   getEmailConfig: async (): Promise<EmailConfig> => {
     const response = await api.get('/settings/email-config');
@@ -358,6 +407,42 @@ export const settingsApi = {
 
   testEmailToRecipients: async (): Promise<{ success: boolean; message: string }> => {
     const response = await api.post('/settings/email-test-to-recipients');
+    return response.data;
+  },
+};
+
+export const handlerApi = {
+  getHandlers: async (): Promise<import('@/types').Handler[]> => {
+    const response = await api.get('/handlers');
+    return response.data;
+  },
+
+  createHandler: async (name: string): Promise<import('@/types').Handler> => {
+    const response = await api.post('/handlers', { name });
+    return response.data;
+  },
+
+  updateHandler: async (id: number, name: string): Promise<import('@/types').Handler> => {
+    const response = await api.put(`/handlers/${id}`, { name });
+    return response.data;
+  },
+
+  deleteHandler: async (id: number): Promise<{ message: string }> => {
+    const response = await api.delete(`/handlers/${id}`);
+    return response.data;
+  },
+};
+
+export interface CaseSummaryResult {
+  case_summary: string;
+  document_list: string;
+  claim_comparison: string;
+  legal_risk_analysis: string;
+}
+
+export const aiApi = {
+  getCaseSummary: async (caseId: number, model: string = 'local'): Promise<CaseSummaryResult> => {
+    const response = await api.post('/chat/case-summary', { case_id: caseId, model });
     return response.data;
   },
 };

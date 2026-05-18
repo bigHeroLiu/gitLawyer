@@ -37,6 +37,7 @@ export interface Case {
   risk_level: RiskLevel;
   stage: CaseStage;
   handler_id: number;
+  handlers?: string;
   subject_amount: number;
   claim_amount: number;
   recovery_amount: number;
@@ -58,6 +59,7 @@ export interface Case {
   lawyer_name?: string;
   lawyer_firm?: string;
   lawyer_fee: number;
+  property_preservation?: string;
   summary?: string;
   current_status?: string;
   next_action?: string;
@@ -65,6 +67,21 @@ export interface Case {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface CourtReminder {
+  id: number;
+  court_date: string;
+  court_name?: string;
+  handler_id: number;
+  court_time?: string;
+  subject_amount?: number;
+  case_name?: string;
+  plaintiff?: string;
+  defendant?: string;
+  is_active?: boolean;
+  case_id?: number;
+  hearing_status?: string;
 }
 
 export interface CaseProgress {
@@ -115,6 +132,7 @@ export interface CaseDocument {
   case_id: number;
   document_name: string;
   document_type: string;
+  document_category?: string;
   file_path: string;
   file_size?: number;
   file_extension?: string;
@@ -140,4 +158,12 @@ export interface PaginatedResponse<T> {
   total: number;
   skip: number;
   limit: number;
+}
+
+export interface Handler {
+  id: number;
+  name: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
 }

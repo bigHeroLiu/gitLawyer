@@ -16,12 +16,15 @@ const Login: React.FC = () => {
   }, [isAuthenticated, navigate]);
 
   const handleSubmit = async (values: { username: string; password: string }) => {
+    console.log('开始登录，用户名:', values.username);
     try {
       await login(values.username, values.password);
       message.success('登录成功');
       navigate('/');
     } catch (error: any) {
-      console.error('登录错误:', error);
+      console.error('登录错误详情:', error);
+      console.error('错误响应:', error?.response);
+      console.error('错误数据:', error?.response?.data);
       const errorMsg = error?.response?.data?.detail || error?.message || '登录失败';
       message.error(String(errorMsg));
     }

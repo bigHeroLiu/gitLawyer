@@ -21,7 +21,7 @@ def get_users(
             detail="无权限查看用户列表"
         )
     
-    users = db.query(User).all()
+    users = db.query(User).filter(User.is_active == True).all()
     return users
 
 

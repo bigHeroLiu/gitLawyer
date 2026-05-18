@@ -49,13 +49,14 @@ def get_cases(
     risk_level: Optional[str] = None,
     stage: Optional[str] = None,
     keyword: Optional[str] = None,
+    handler: Optional[str] = None,
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     cases, total = CaseService.get_cases(
-        db, current_user, case_type, risk_level, stage, keyword, skip, limit
+        db, current_user, case_type, risk_level, stage, keyword, handler, skip, limit
     )
     return {
         "cases": [CaseResponse.from_orm(c) for c in cases],

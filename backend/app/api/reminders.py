@@ -4,6 +4,8 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.models import User, Reminder, Notification, Case
 from app.schemas.schemas import ReminderResponse
+from app.services.reminder_service import ReminderService
+from app.services.scheduler import CourtReminderScheduler
 from datetime import datetime, timezone, timedelta
 
 router = APIRouter()
@@ -50,6 +52,82 @@ def get_my_reminders(
         result.append(reminder_dict)
     
     return result
+
+
+@router.post("/test-court-reminder")
+def test_court_reminder(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """测试接口：手动触发开庭提醒检查"""
+    CourtReminderScheduler.check_court_dates()
+    return {"message": "已触发开庭提醒检查，请查看后端日志和企微群消息"}
+
+
+@router.post("/test-reminder")
+def test_reminder(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """测试接口：发送一条测试企业微信消息"""
+    from app.core.config import settings
+    if not settings.ENTERPRISE_WECHAT_WEBHOOK_URL:
+        return {"message": "未配置企业微信 Webhook URL，请在系统设置中配置"}
+    
+    test_content = """## 📢 法务台账系统 - 测试消息
+
+这是一条测试消息，用于验证企业微信提醒功能是否正常。
+
+**发送时间：** {now}
+**系统状态：** 正常运行
+
+> 如果您收到此消息，说明企业微信提醒功能已配置成功！""".format(
+        now=datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    )
+    
+    success = ReminderService.send_enterprise_wechat(test_content)
+    if success:
+        return {"message": "测试消息发送成功，请查看企微群"}
+    else:
+        return {"message": "测试消息发送失败，请检查 Webhook URL 配置"}
+
+
+@router.get("/upcoming-court-cases")
+def get_upcoming_court_cases(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """获取3天内开庭的案件列表"""
+    from datetime import date, timedelta
+    
+    today = date.today()
+    three_days_later = today + timedelta(days=3)
+    
+    cases = db.query(Case).filter(
+        Case.is_active == True,
+        Case.first_instance_date >= today,
+        Case.first_instance_date <= three_days_later
+    ).all()
+    
+    result = []
+    for case in cases:
+        days_until = (case.first_instance_date - today).days
+        result.append({
+            "id": case.id,
+            "case_number": case.case_number,
+            "case_name": case.case_name,
+            "case_type": case.case_type,
+            "risk_level": case.risk_level,
+            "court_name": case.court_name,
+            "case_number_court": case.case_number_court,
+            "first_instance_date": case.first_instance_date.strftime('%Y-%m-%d'),
+            "days_until_court": days_until,
+            "plaintiff": case.plaintiff,
+            "defendant": case.defendant,
+            "handler_id": case.handler_id,
+        })
+    
+    return {"cases": result, "total": len(result)}
 
 
 @router.get("/notifications")

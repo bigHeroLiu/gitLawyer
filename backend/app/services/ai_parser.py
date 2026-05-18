@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 
 OLLAMA_BASE_URL = "http://10.163.252.75:11434"
-OLLAMA_MODEL = "gemma4:26b"
+OLLAMA_MODEL = "qwen3.6:35b"
 
 DOCUMENT_TYPE_MAPPING = {
     ".pdf": "pdf",
@@ -22,16 +22,19 @@ DOCUMENT_TYPE_MAPPING = {
 
 FIELD_MAPPINGS = {
     'case_number': [
-        '编号', '案件编号', '案号', '序号', '案件序号', '案件号', '法院案号',
+        '案件编号', '案号', '案件号', '法院案号',
         '一审案号', '二审案号', '执行案号', '仲裁案号', '案号/编号'
     ],
     'case_name': [
-        '案件名称', '案名', '案件', '案件简称', '案由名称', '纠纷名称',
-        '案件标题', '事由', '案件事由', '具体工作'
+        '案件名称', '案名', '案件', '案件简称', '案件标题',
+        '纠纷名称', '案件事由'
+    ],
+    'cause_of_action': [
+        '案由', '案由名称', '事由',
     ],
     'specific_content': [
         '具体内容', '内容', '事项内容', '具体事项', '工作内容', '事项',
-        '具体工作', '重点工作内容'
+        '具体工作', '重点工作内容', '重点工作'
     ],
     'case_type': [
         '案件类型', '类型', '案件类别', '类别', '案件性质'
@@ -136,11 +139,10 @@ FIELD_MAPPINGS = {
 
 LEDGER_TYPE_KEYWORDS = {
     '非诉': ['非诉', '非诉讼', '催收', '发函', '调解', '具体内容', '具体工作', '重点工作', '下一步工作计划', '待协助', '业务对接人', '启动时间', '预计完成时间'],
-    '诉讼-劳动': ['劳动', '劳动争议', '劳动合同', '工伤', '劳动仲裁'],
+    '诉讼-劳动': ['劳动', '劳动争议', '劳动合同', '工伤', '劳动仲裁', '仲裁', '商事仲裁'],
     '诉讼-经销商': ['经销商', 'HT', '合同纠纷', '买卖合同'],
     '诉讼-非经销商': ['QQ', '欠款', '货款', '买卖'],
     '执行': ['执行', '强制执行', '执行案件'],
-    '仲裁': ['仲裁', '商事仲裁'],
     '已结案': ['已结', '结案', '已完结', '归档']
 }
 
@@ -222,110 +224,328 @@ def extract_text_from_txt(file_path: str) -> str:
 
 
 def extract_rows_from_excel(file_path: str) -> List[Dict[str, Any]]:
-    rows = []
-    is_old_format = file_path.lower().endswith('.xls') and not file_path.lower().endswith('.xlsx')
+    file_path_lower = file_path.lower()
+    is_xlsx = file_path_lower.endswith('.xlsx')
 
+    # For .xlsx, use openpyxl directly
+    if is_xlsx:
+        return _extract_with_openpyxl(file_path)
+
+    # For .xls, try xlrd first, then openpyxl, then HTML fallback
     try:
-        if is_old_format:
-            import xlrd
-            wb = xlrd.open_workbook(file_path)
-            for sheet_idx in range(wb.nsheets):
-                sheet = wb.sheet_by_index(sheet_idx)
-                if sheet.nrows < 2:
-                    continue
+        return _extract_with_xlrd(file_path)
+    except Exception as e1:
+        try:
+            return _extract_with_openpyxl(file_path)
+        except Exception as e2:
+            try:
+                return _extract_from_html_table(file_path)
+            except Exception as e3:
+                print(f"Excel解析失败 (xlrd: {e1}, openpyxl: {e2}, html: {e3})")
+                import traceback
+                traceback.print_exc()
+                return []
 
-                headers = [str(cell).strip() if cell else f"列{i}" for i, cell in enumerate(sheet.row_values(1))]
-                headers = [clean_header(h) for h in headers]
 
-                current_case = {}
-                for row_idx in range(2, sheet.nrows):
-                    row_values = sheet.row_values(row_idx)
+def _process_sheet_rows_xlrd(sheet, num_cols: int) -> List[Dict[str, Any]]:
+    """Process rows from xlrd sheet into list of dicts."""
+    rows = []
+    if sheet.nrows < 2:
+        return rows
 
-                    if not any(cell for cell in row_values if cell):
-                        continue
+    # Skip leading empty/title rows to find the actual header row
+    # Look for rows that contain recognizable column names
+    header_row_idx = None
+    for idx in range(min(5, sheet.nrows)):
+        row_vals = [sheet.cell_value(idx, i) for i in range(num_cols)]
+        row_text = " ".join(str(v) for v in row_vals if v).lower()
+        if any(kw in row_text for kw in ['序号', '案件名称', '案件编号', '编号', '标的', '原告', '被告', '重点工作', '具体工作', '阶段', '法院', '案号']):
+            header_row_idx = idx
+            break
 
-                    first_cell = row_values[0] if row_values else None
+    if header_row_idx is None:
+        # Fallback: find first non-empty row
+        for idx in range(min(5, sheet.nrows)):
+            row_vals = [sheet.cell_value(idx, i) for i in range(num_cols)]
+            if any(str(v).strip() for v in row_vals):
+                header_row_idx = idx
+                break
 
-                    if first_cell is not None and str(first_cell).strip() not in ['', 'None'] and isinstance(first_cell, (int, float)):
-                        if current_case and any(current_case.values()):
-                            rows.append(current_case)
+    if header_row_idx is None:
+        header_row_idx = 0
 
-                        row_data = {}
-                        for i, cell in enumerate(row_values):
-                            header = headers[i] if i < len(headers) else f"列{i}"
-                            row_data[header] = clean_value(cell)
-                        current_case = row_data
-                    else:
-                        for i, cell in enumerate(row_values):
-                            header = headers[i] if i < len(headers) else f"列{i}"
-                            if cell and str(cell).strip():
-                                if header in current_case and current_case[header]:
-                                    current_case[header] += " " + str(cell)
-                                else:
-                                    current_case[header] = clean_value(cell)
+    headers = [str(sheet.cell_value(header_row_idx, i)).strip() if sheet.cell_value(header_row_idx, i) else f"列{i}" for i in range(num_cols)]
+    headers = [clean_header(h) for h in headers]
 
+    first_data_row = None
+    for row_idx in range(header_row_idx + 1, sheet.nrows):
+        row_values = [sheet.cell_value(row_idx, i) for i in range(num_cols)]
+        if any(cell for cell in row_values if cell):
+            first_data_row = row_values
+            break
+
+    has_seq_header = any('序号' in h for h in headers)
+    has_number_first_col = False
+    if first_data_row:
+        fc = first_data_row[0] if first_data_row else None
+        has_number_first_col = fc is not None and isinstance(fc, (int, float))
+
+    if has_seq_header and has_number_first_col:
+        current_case = {}
+        for row_idx in range(header_row_idx + 1, sheet.nrows):
+            row_values = [sheet.cell_value(row_idx, i) for i in range(num_cols)]
+            if not any(cell for cell in row_values if cell):
+                continue
+            first_cell = row_values[0] if row_values else None
+            is_new_case = first_cell is not None and isinstance(first_cell, (int, float)) and first_cell > 0
+            if is_new_case:
                 if current_case and any(current_case.values()):
                     rows.append(current_case)
-        else:
-            import openpyxl
-            wb = openpyxl.load_workbook(file_path, data_only=True, read_only=True)
-            for sheet_name in wb.sheetnames:
-                sheet = wb[sheet_name]
-                all_rows = list(sheet.iter_rows(values_only=True))
-
-                if len(all_rows) < 2:
-                    continue
-
-                headers = None
-                data_start_idx = 0
-
-                for idx, row in enumerate(all_rows[:5]):
-                    row_values = [str(cell).strip() if cell is not None else "" for cell in row]
-                    if any(v for v in row_values if v) and idx > 0:
-                        headers = [clean_header(str(cell)) if cell is not None else f"列{i}" for i, cell in enumerate(row)]
-                        data_start_idx = idx + 1
-                        break
-
-                if headers is None and len(all_rows) > 1:
-                    headers = [clean_header(str(cell)) if cell is not None else f"列{i}" for i, cell in enumerate(all_rows[1])]
-                    data_start_idx = 2
-
                 current_case = {}
-                for row_idx in range(data_start_idx, len(all_rows)):
-                    row = all_rows[row_idx]
-                    if not any(cell for cell in row if cell):
-                        continue
+                for i, cell in enumerate(row_values):
+                    header = headers[i] if i < len(headers) else f"列{i}"
+                    current_case[header] = clean_value(cell)
+            else:
+                for i, cell in enumerate(row_values):
+                    header = headers[i] if i < len(headers) else f"列{i}"
+                    if cell and str(cell).strip():
+                        if header in current_case and current_case[header]:
+                            current_case[header] += " " + str(cell)
+                        else:
+                            current_case[header] = clean_value(cell)
+        if current_case and any(current_case.values()):
+            rows.append(current_case)
+    else:
+        current_case = {}
+        last_category = ""
+        for row_idx in range(header_row_idx + 1, sheet.nrows):
+            row_values = [sheet.cell_value(row_idx, i) for i in range(num_cols)]
+            if not any(cell for cell in row_values if cell):
+                continue
+            first_cell = row_values[0] if row_values else None
+            second_cell = row_values[1] if len(row_values) > 1 else None
+            has_category = first_cell is not None and str(first_cell).strip() not in ['', 'None']
+            has_sub = second_cell is not None and str(second_cell).strip() not in ['', 'None']
+            if has_category:
+                last_category = str(first_cell).strip()
+            if has_sub or (has_category and not current_case):
+                if current_case and any(current_case.values()):
+                    rows.append(current_case)
+                current_case = {}
+                if last_category:
+                    current_case[headers[0] if headers else "类别"] = last_category
+                for i, cell in enumerate(row_values):
+                    header = headers[i] if i < len(headers) else f"列{i}"
+                    current_case[header] = clean_value(cell)
+            else:
+                for i, cell in enumerate(row_values):
+                    header = headers[i] if i < len(headers) else f"列{i}"
+                    if cell and str(cell).strip():
+                        if header in current_case and current_case[header]:
+                            current_case[header] += " " + str(cell)
+                        else:
+                            current_case[header] = clean_value(cell)
+        if current_case and any(current_case.values()):
+            rows.append(current_case)
 
-                    first_cell = row[0] if row else None
+    return rows
 
-                    if first_cell is not None and str(first_cell).strip() not in ['', 'None']:
-                        if current_case and any(v for v in current_case.values() if v):
-                            rows.append(current_case)
 
-                        row_data = {}
-                        for i, cell in enumerate(row):
-                            header = headers[i] if i < len(headers) else f"列{i}"
-                            row_data[header] = clean_value(cell)
-                        current_case = row_data
-                    else:
-                        for i, cell in enumerate(row):
-                            header = headers[i] if i < len(headers) else f"列{i}"
-                            if cell and str(cell).strip():
-                                if header in current_case and current_case[header]:
-                                    current_case[header] += " " + str(cell)
-                                else:
-                                    current_case[header] = clean_value(cell)
+def _extract_with_xlrd(file_path: str) -> List[Dict[str, Any]]:
+    """Extract rows from .xls file using xlrd."""
+    rows = []
+    import xlrd
+    wb = xlrd.open_workbook(file_path)
+    for sheet_idx in range(wb.nsheets):
+        sheet = wb.sheet_by_index(sheet_idx)
+        num_cols = sheet.ncols
+        rows.extend(_process_sheet_rows_xlrd(sheet, num_cols))
+    return rows
 
+
+def _process_sheet_openpyxl(sheet) -> List[Dict[str, Any]]:
+    """Process rows from openpyxl sheet into list of dicts."""
+    rows = []
+    all_rows = list(sheet.iter_rows(values_only=True))
+    if len(all_rows) < 2:
+        return rows
+
+    # Find the header row by looking for recognizable column names
+    header_row_idx = None
+    for idx in range(min(5, len(all_rows))):
+        row = all_rows[idx]
+        row_str = [str(cell).strip() if cell is not None else "" for cell in row]
+        combined = " ".join(row_str).lower()
+        if any(kw in combined for kw in ['案件', '编号', '标的', '原告', '被告', '序号', '阶段', '法院']):
+            header_row_idx = idx
+            break
+
+    if header_row_idx is None:
+        header_row_idx = 0
+        for idx in range(min(5, len(all_rows))):
+            row = all_rows[idx]
+            if any(cell for cell in row if cell):
+                header_row_idx = idx
+                break
+
+    headers = [clean_header(str(cell)) if cell is not None else f"列{i}" for i, cell in enumerate(all_rows[header_row_idx])]
+    data_start_idx = header_row_idx + 1
+
+    first_data_row = None
+    for row_idx in range(data_start_idx, len(all_rows)):
+        row = all_rows[row_idx]
+        if any(cell for cell in row if cell):
+            first_data_row = row
+            break
+
+    has_seq_header = any('序号' in h for h in headers) if headers else False
+    has_number_first_col = False
+    if first_data_row:
+        fc = first_data_row[0] if first_data_row else None
+        has_number_first_col = fc is not None and isinstance(fc, (int, float))
+
+    if has_seq_header and has_number_first_col:
+        current_case = {}
+        for row_idx in range(data_start_idx, len(all_rows)):
+            row = all_rows[row_idx]
+            if not any(cell for cell in row if cell):
+                continue
+            first_cell = row[0] if row else None
+            is_new_case = first_cell is not None and isinstance(first_cell, (int, float)) and first_cell > 0
+            if is_new_case:
                 if current_case and any(v for v in current_case.values() if v):
                     rows.append(current_case)
+                current_case = {}
+                for i, cell in enumerate(row):
+                    header = headers[i] if i < len(headers) else f"列{i}"
+                    current_case[header] = clean_value(cell)
+            else:
+                for i, cell in enumerate(row):
+                    header = headers[i] if i < len(headers) else f"列{i}"
+                    if cell and str(cell).strip():
+                        if header in current_case and current_case[header]:
+                            current_case[header] += " " + str(cell)
+                        else:
+                            current_case[header] = clean_value(cell)
+        if current_case and any(v for v in current_case.values() if v):
+            rows.append(current_case)
+    else:
+        current_case = {}
+        last_category = ""
+        for row_idx in range(data_start_idx, len(all_rows)):
+            row = all_rows[row_idx]
+            if not any(cell for cell in row if cell):
+                continue
+            first_cell = row[0] if row else None
+            second_cell = row[1] if len(row) > 1 else None
+            has_category = first_cell is not None and str(first_cell).strip() not in ['', 'None']
+            has_sub = second_cell is not None and str(second_cell).strip() not in ['', 'None']
+            if has_category:
+                last_category = str(first_cell).strip()
+            if has_sub or (has_category and not current_case):
+                if current_case and any(v for v in current_case.values() if v):
+                    rows.append(current_case)
+                current_case = {}
+                if last_category:
+                    current_case[headers[0] if headers else "类别"] = last_category
+                for i, cell in enumerate(row):
+                    header = headers[i] if i < len(headers) else f"列{i}"
+                    current_case[header] = clean_value(cell)
+            else:
+                for i, cell in enumerate(row):
+                    header = headers[i] if i < len(headers) else f"列{i}"
+                    if cell and str(cell).strip():
+                        if header in current_case and current_case[header]:
+                            current_case[header] += " " + str(cell)
+                        else:
+                            current_case[header] = clean_value(cell)
+        if current_case and any(v for v in current_case.values() if v):
+            rows.append(current_case)
 
-            wb.close()
-        return rows
-    except Exception as e:
-        print(f"Excel解析失败: {e}")
-        import traceback
-        traceback.print_exc()
+    return rows
+
+
+def _extract_from_html_table(file_path: str) -> List[Dict[str, Any]]:
+    """Extract rows from HTML-based .xls file (common for exports from Google Sheets, WPS, etc.)."""
+    from html.parser import HTMLParser
+    import re
+    
+    class TableParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.in_table = False
+            self.in_tr = False
+            self.in_th = False
+            self.in_td = False
+            self.current_data = []
+            self.current_cell = ""
+            self.rows = []
+        
+        def handle_starttag(self, tag, attrs):
+            tag = tag.lower()
+            if tag == 'table':
+                self.in_table = True
+            elif tag == 'tr' and self.in_table:
+                self.in_tr = True
+                self.current_data = []
+            elif tag in ('th', 'td') and self.in_tr:
+                if tag == 'th':
+                    self.in_th = True
+                else:
+                    self.in_td = True
+                self.current_cell = ""
+        
+        def handle_endtag(self, tag):
+            tag = tag.lower()
+            if tag in ('th', 'td') and self.in_tr:
+                self.current_data.append(self.current_cell.strip())
+                self.in_th = False
+                self.in_td = False
+            elif tag == 'tr' and self.in_tr:
+                self.rows.append(self.current_data)
+                self.in_tr = False
+        
+        def handle_data(self, data):
+            if self.in_th or self.in_td:
+                self.current_cell += data
+    
+    rows = []
+    with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
+        content = f.read()
+    
+    if '<table' not in content.lower():
+        raise ValueError("Not an HTML table file")
+    
+    parser = TableParser()
+    parser.feed(content)
+    
+    if not parser.rows:
         return []
+    
+    headers = [clean_header(h) for h in parser.rows[0]]
+    
+    for row_data in parser.rows[1:]:
+        if not any(cell for cell in row_data if cell):
+            continue
+        row_dict = {}
+        for i, cell in enumerate(row_data):
+            header = headers[i] if i < len(headers) else f"列{i}"
+            row_dict[header] = clean_value(cell)
+        rows.append(row_dict)
+    
+    return rows
+
+
+def _extract_with_openpyxl(file_path: str) -> List[Dict[str, Any]]:
+    """Extract rows from Excel file using openpyxl."""
+    rows = []
+    import openpyxl
+    wb = openpyxl.load_workbook(file_path, data_only=True, read_only=True)
+    for sheet_name in wb.sheetnames:
+        sheet = wb[sheet_name]
+        rows.extend(_process_sheet_openpyxl(sheet))
+    wb.close()
+    return rows
 
 
 def parse_amount(value: Any) -> float:
@@ -397,15 +617,33 @@ def parse_date(value: Any) -> Optional[str]:
 
 
 def match_field_name(header: str) -> Optional[str]:
-    header_clean = header.strip().replace(' ', '').replace('　', '')
+    header_clean = header.strip().replace(' ', '').replace(' ', '')
+    
+    # Collect all matches with their keyword length for priority scoring
+    best_match = None
+    best_score = 0
+    
     for field_name, keywords in FIELD_MAPPINGS.items():
         for keyword in keywords:
-            keyword_clean = keyword.replace(' ', '').replace('　', '')
-            if keyword_clean in header_clean or header_clean in keyword_clean:
-                return field_name
-            if header_clean.startswith(keyword_clean) or header_clean.endswith(keyword_clean):
-                return field_name
-    return None
+            keyword_clean = keyword.replace(' ', '').replace(' ', '')
+            if not keyword_clean:
+                continue
+            
+            score = 0
+            # Exact match gets highest score
+            if header_clean == keyword_clean:
+                score = 1000 + len(keyword_clean)
+            elif keyword_clean in header_clean or header_clean in keyword_clean:
+                # Longer keywords get higher priority
+                score = len(keyword_clean)
+            elif header_clean.startswith(keyword_clean) or header_clean.endswith(keyword_clean):
+                score = len(keyword_clean) - 1
+            
+            if score > best_score:
+                best_score = score
+                best_match = field_name
+    
+    return best_match
 
 
 def detect_ledger_type(headers: List[str], first_row_data: Dict[str, Any]) -> str:
@@ -469,7 +707,7 @@ def determine_case_stage(status_text: str, case_number: str) -> str:
     if '一审' in status_lower:
         return '一审'
     if '仲裁' in status_lower or 'ZC' in case_num_upper:
-        return '仲裁'
+        return '立案'
     if '立案' in status_lower:
         return '立案'
     
@@ -490,7 +728,7 @@ def determine_case_type(case_number: str, case_name: str, existing_type: Optiona
     if 'QQ' in case_num_upper:
         return '诉讼-非经销商'
     if 'ZC' in case_num_upper or '仲裁' in case_name_str:
-        return '仲裁'
+        return '诉讼-劳动'
     if 'ZX' in case_num_upper or '执行' in case_name_str:
         return '执行'
     if '非诉' in case_name_str:
@@ -553,7 +791,7 @@ def extract_case_info_from_row(row_data: Dict[str, Any]) -> Dict[str, Any]:
                 elif '经销商' in value_str:
                     result['case_type'] = '诉讼-经销商'
                 elif '仲裁' in value_str:
-                    result['case_type'] = '仲裁'
+                    result['case_type'] = '诉讼-劳动'
                 elif '执行' in value_str:
                     result['case_type'] = '执行'
                 elif '非诉' in value_str:
@@ -646,6 +884,29 @@ def extract_case_info_from_row(row_data: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
+def is_valid_case(parsed: Dict[str, Any]) -> tuple:
+    """
+    验证案件数据是否有效。
+    返回 (is_valid, reason) 元组。
+    """
+    case_name = parsed.get('case_name', '').strip()
+    case_number = parsed.get('case_number', '').strip()
+
+    if not case_name or case_name == '未命名案件':
+        return False, '案件名称为空'
+
+    if len(case_name) < 2:
+        return False, '案件名称过短'
+
+    if case_number and re.match(r'^\d+\s*$', case_number):
+        return False, '案号为纯数字（可能是序号）'
+
+    if case_number and '合计' in case_number:
+        return False, '案号包含"合计"（可能是汇总行）'
+
+    return True, ''
+
+
 def parse_excel_rows_to_cases(file_path: str, file_extension: str) -> List[Dict[str, Any]]:
     rows = extract_rows_from_excel(file_path)
 
@@ -653,23 +914,25 @@ def parse_excel_rows_to_cases(file_path: str, file_extension: str) -> List[Dict[
         return []
 
     results = []
+    skipped_count = 0
     for i, row_data in enumerate(rows):
         try:
             parsed = extract_case_info_from_row(row_data)
             if parsed.get('case_name') or parsed.get('case_number'):
-                results.append(parsed)
+                is_valid, reason = is_valid_case(parsed)
+                if is_valid:
+                    results.append(parsed)
+                else:
+                    skipped_count += 1
+                    parsed['_parse_warning'] = f'已过滤: {reason}'
+                    parsed['_skipped'] = True
             else:
-                results.append({
-                    "case_name": f"第{i+1}行数据",
-                    "raw_data": row_data,
-                    "_parse_warning": "未识别到有效案件信息"
-                })
+                skipped_count += 1
         except Exception as e:
-            results.append({
-                "case_name": f"第{i+1}行",
-                "error": str(e),
-                "raw_data": row_data
-            })
+            skipped_count += 1
+
+    if skipped_count > 0:
+        print(f"Excel解析: 共 {len(rows)} 行，有效案件 {len(results)} 条，过滤 {skipped_count} 条")
 
     return results
 
@@ -686,13 +949,21 @@ def extract_text_from_image(file_path: str) -> str:
 
 
 def extract_text_from_file(file_path: str, file_extension: str) -> str:
+    if file_extension.lower() in [".xls", ".xlsx"]:
+        rows = extract_rows_from_excel(file_path)
+        if not rows:
+            return "[Excel内容为空]"
+        text_parts = []
+        for i, row in enumerate(rows):
+            row_text = " | ".join([f"{k}: {v}" for k, v in row.items() if v])
+            text_parts.append(f"第{i+1}行: {row_text}")
+        return "\n".join(text_parts)
+
     extractors = {
         ".pdf": extract_text_from_pdf,
         ".doc": extract_text_from_docx,
         ".docx": extract_text_from_docx,
         ".txt": extract_text_from_txt,
-        ".xls": extract_rows_from_excel,
-        ".xlsx": extract_rows_from_excel,
         ".jpg": extract_text_from_image,
         ".jpeg": extract_text_from_image,
         ".png": extract_text_from_image,

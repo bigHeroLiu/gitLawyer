@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Card, Form, Input, Button, InputNumber, message, Space, Divider, Alert, Table, Tag, Modal, Select, Popconfirm } from 'antd';
-import { MailOutlined, SendOutlined, SaveOutlined, PlusOutlined, DeleteOutlined, TeamOutlined } from '@ant-design/icons';
-import { settingsApi, EmailConfig } from '@/api';
+import { MailOutlined, SendOutlined, SaveOutlined, PlusOutlined, TeamOutlined } from '@ant-design/icons';
+import { settingsApi } from '@/api';
 
 interface Recipient {
   email: string;
@@ -15,7 +15,6 @@ const Settings: React.FC = () => {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [config, setConfig] = useState<EmailConfig | null>(null);
   const [recipients, setRecipients] = useState<Recipient[]>([]);
   const [recipientModalVisible, setRecipientModalVisible] = useState(false);
   const [editingRecipient, setEditingRecipient] = useState<Recipient | null>(null);
@@ -29,7 +28,6 @@ const Settings: React.FC = () => {
   const loadConfig = async () => {
     try {
       const data = await settingsApi.getEmailConfig();
-      setConfig(data);
       form.setFieldsValue({
         smtp_host: data.smtp_host,
         smtp_port: data.smtp_port,
@@ -219,6 +217,7 @@ const Settings: React.FC = () => {
           form={form}
           layout="vertical"
           onFinish={handleSave}
+          initialValues={{ smtp_port: 587 }}
         >
           <Divider orientation="left">SMTP服务器</Divider>
           
@@ -235,7 +234,7 @@ const Settings: React.FC = () => {
             name="smtp_port"
             rules={[{ required: true, message: '请输入SMTP端口' }]}
           >
-            <InputNumber min={1} max={65535} defaultValue={587} style={{ width: '100%' }} />
+            <InputNumber min={1} max={65535} style={{ width: '100%' }} />
           </Form.Item>
 
           <Form.Item

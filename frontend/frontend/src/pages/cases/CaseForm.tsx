@@ -3,8 +3,8 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Card, Form, Input, Select, DatePicker, InputNumber, Button, Space, message, Divider } from 'antd';
 import { SaveOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
-import { caseApi } from '@/api';
-import type { Case } from '@/types';
+import { caseApi, handlerApi } from '@/api';
+import type { Case, Handler } from '@/types';
 import dayjs from 'dayjs';
 
 const { TextArea } = Input;
@@ -23,6 +23,11 @@ const CaseForm: React.FC = () => {
     { enabled: isEdit }
   );
 
+  const { data: handlers = [] } = useQuery(
+    ['handlers'],
+    handlerApi.getHandlers
+  );
+
   useEffect(() => {
     if (caseData) {
       form.setFieldsValue({
@@ -33,6 +38,7 @@ const CaseForm: React.FC = () => {
         retrial_date: caseData.retrial_date ? dayjs(caseData.retrial_date) : null,
         execution_date: caseData.execution_date ? dayjs(caseData.execution_date) : null,
         closed_date: caseData.closed_date ? dayjs(caseData.closed_date) : null,
+        handlers: caseData.handlers ? JSON.parse(caseData.handlers) : [],
       });
     }
   }, [caseData, form]);
@@ -72,6 +78,7 @@ const CaseForm: React.FC = () => {
       retrial_date: values.retrial_date?.format('YYYY-MM-DD'),
       execution_date: values.execution_date?.format('YYYY-MM-DD'),
       closed_date: values.closed_date?.format('YYYY-MM-DD'),
+      handlers: values.handlers && values.handlers.length > 0 ? JSON.stringify(values.handlers) : null,
     };
 
     if (isEdit) {
@@ -241,15 +248,7 @@ const CaseForm: React.FC = () => {
           <DatePicker style={{ width: '100%' }} />
         </Form.Item>
 
-        <Divider>律师信息</Divider>
-
-        <Form.Item name="lawyer_name" label="律师">
-          <Input placeholder="请输入律师姓名" />
-        </Form.Item>
-
-        <Form.Item name="lawyer_firm" label="律所">
-          <Input placeholder="请输入律所名称" />
-        </Form.Item>
+        <Divider>费用信息</Divider>
 
         <Form.Item name="lawyer_fee" label="律师费">
           <InputNumber
@@ -258,6 +257,23 @@ const CaseForm: React.FC = () => {
             parser={value => value!.replace(/\¥\s?|(,*)/g, '') as any}
             placeholder="请输入律师费"
           />
+        </Form.Item>
+
+        <Form.Item name="handlers" label="承办人">
+          <Select
+            mode="multiple"
+            placeholder="请选择承办人（可多选）"
+            allowClear
+            maxTagCount="responsive"
+          >
+            {handlers.map((h: Handler) => (
+              <Option key={h.id} value={h.name}>{h.name}</Option>
+            ))}
+          </Select>
+        </Form.Item>
+
+        <Form.Item name="property_preservation" label="财产保全">
+          <TextArea rows={4} placeholder="请输入财产保全信息，如保全金额、保全法院、保全裁定号等" />
         </Form.Item>
 
         <Divider>其他信息</Divider>

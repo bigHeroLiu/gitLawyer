@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Table, Button, Modal, Form, Input, Select, message, Popconfirm } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
-import { userApi } from '@/api';
+import { authApi, userApi } from '@/api';
 import type { User } from '@/types';
 
 const { Option } = Select;
@@ -12,6 +12,11 @@ const Users: React.FC = () => {
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [form] = Form.useForm();
+
+  // 获取当前用户信息
+  const { data: currentUser } = useQuery('currentUser', () => authApi.getCurrentUser());
+
+  const isAdmin = currentUser?.role === '部门负责人';
 
   // 获取用户列表
   const { data: users, isLoading } = useQuery('users', () => userApi.getUsers());
@@ -146,16 +151,18 @@ const Users: React.FC = () => {
           >
             编辑
           </Button>
-          <Popconfirm
-            title="确定要删除这个用户吗？"
-            onConfirm={() => handleDelete(record.id)}
-            okText="确定"
-            cancelText="取消"
-          >
-            <Button danger icon={<DeleteOutlined />} size="small">
-              删除
-            </Button>
-          </Popconfirm>
+          {isAdmin && (
+            <Popconfirm
+              title="确定要删除这个用户吗？"
+              onConfirm={() => handleDelete(record.id)}
+              okText="确定"
+              cancelText="取消"
+            >
+              <Button danger icon={<DeleteOutlined />} size="small">
+                删除
+              </Button>
+            </Popconfirm>
+          )}
         </>
       ),
     },
